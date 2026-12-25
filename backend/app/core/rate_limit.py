@@ -203,10 +203,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 },
             )
 
-        response: Response = await call_next(request)
-
-        # Mutating requests get their own, tighter budget in addition to the
-        # path budget.
+        # Reject before dispatch so a denied request cannot perform a write.
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if not _write_limiter.hit(f"{key}:{path}"):
                 retry_after = _write_limiter.retry_after(f"{key}:{path}")
@@ -217,6 +214,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     headers={"Retry-After": str(retry_after)},
                 )
 
+        response: Response = await call_next(request)
         return response
 
 

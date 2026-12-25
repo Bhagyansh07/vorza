@@ -7,8 +7,10 @@ Audit: docs/audit/01-code-audit.md findings H6, H7.
 """
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.core import rate_limit
 from app.core.rate_limit import MAX_TRACKED_KEYS, SlidingWindowLimiter, reset_limiters
 from app.core.security_headers import _COMMON
 
@@ -109,6 +111,27 @@ class TestSlidingWindowLimiter:
 
 
 class TestRateLimitMiddleware:
+    def test_write_limit_rejects_before_handler_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = FastAPI()
+        app.add_middleware(rate_limit.RateLimitMiddleware)
+        monkeypatch.setattr(rate_limit, "_write_limiter", SlidingWindowLimiter(1, 60))
+        writes = 0
+
+        @app.post("/repos/example")
+        async def write() -> dict[str, int]:
+            nonlocal writes
+            writes += 1
+            return {"writes": writes}
+
+        with TestClient(app) as local_client:
+            assert local_client.post("/repos/example").status_code == 200
+            denied = local_client.post("/repos/example")
+            assert denied.status_code == 429
+            assert int(denied.headers["Retry-After"]) >= 1
+        assert writes == 1
+
     def test_login_endpoint_is_capped(self, client: TestClient) -> None:
         """20/min is the configured budget for /auth/github/login."""
         statuses = [client.get("/auth/github/login").status_code for _ in range(22)]
